@@ -1,0 +1,56 @@
+name: Publish Health Page and Generate QR
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "pages/**/*.html"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-qr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate QR codes for HTML pages
+        run: |
+          mkdir -p qrcodes
+          OWNER="${{ github.repository_owner }}"
+          REPO="${{ github.event.repository.name }}"
+          for filepath in pages/*.html; do
+            [ -e "$filepath" ] || continue
+            filename=$(basename "$filepath" .html)
+            page_url="https://${OWNER}.github.io/${REPO}/pages/${filename}.html"
+            encoded_url=$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$page_url")
+            curl -sL "https://quickchart.io/qr?text=${encoded_url}&size=400&ecLevel=H&margin=2" -o "qrcodes/${filename}.png"
+            echo "Generated QR for: $page_url -> qrcodes/${filename}.png"
+          done
+
+      - name: Commit generated QR codes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add qrcodes/*.png
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: generate QR codes for updated health pages"
+            git push
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "."
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
